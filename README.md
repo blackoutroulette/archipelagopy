@@ -76,8 +76,8 @@ A more advanced example can be found in the `examples` directory of the reposito
 # archipelagopy vs. CommonClient.py
 | Aspect | archipelagopy                                                               | CommonClient.py                                                                                   |
 |---|-----------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
-| Installation | ```pip install archipelagopy```, two dependencies, websockets and pydantic | Not a published package, only works from inside a full Archipelago repo clone                     |
-| Dependencies | Minimal                                                                     | Full app stack, kivy and kivymd for the GUI, cython, bsdiff4, and more                            |
+| Installation | ```pip install archipelagopy``` | Not a published package, only works from inside a full Archipelago repo clone                     |
+| Dependencies | websockets, Pydantic                                                                     | websockets, PyYAML, pathspec, typing_extensions, colorama, schema, bsdiff4 (using SKIP_REQUIREMENTS_UPDATE=1) |
 | Event loop | Loop agnostic, runs inside a host's existing loop or a background thread    | Owns the process, its canonical entry point calls ```asyncio.run()```                             |
 | Scope | Network protocol only, connect, send and receive, typed callbacks           | Full client foundation, networking, GUI, command processor, hint text formatting                  |
 | Packet handling | Pydantic models, runtime validated                                          | ```TypedDict``` and ```NamedTuple```, static typing only                                          |
