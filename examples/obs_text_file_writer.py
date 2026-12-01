@@ -48,6 +48,18 @@ def parse_server(server: str) -> tuple[str, int, bool]:
     return host or "archipelago.gg", int(port), secure
 
 
+def parse_id(text: str) -> int | None:
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def single_line(text: str) -> str:
+    # a message with line breaks would take up several lines and exceed Max Lines
+    return " ".join(text.splitlines())
+
+
 class MessageLogClient(Client):
     # cached across reconnects, a game is only requested again if its checksum changed
     data_packages: dict[str, GameData] = {}
@@ -169,6 +181,15 @@ class MessageLogClient(Client):
         slot: NetworkSlot | None = self.slot_info.get(player)
         return None if slot is None else slot.game
 
+    def lookup_name(self, table: dict[str, dict[int, str]], player: int | None, text: str) -> str:
+        id_: int | None = parse_id(text)
+        # ids shared by all games, e.g. the location "Cheat Console", belong to the "Archipelago" game
+        for game in (self.get_game(player), "Archipelago"):
+            name: str | None = table.get(game, {}).get(id_)
+            if name is not None:
+                return name
+        return text
+
     async def on_print_json(self, packet: packets.PrintJSON):
         if packet.type not in self.shown_message_types:
             return
@@ -178,16 +199,12 @@ class MessageLogClient(Client):
         for d in packet.data:
             text: str = d.text or ""
             if d.type == JSONMessagePartType.ITEM_ID:
-                game: str | None = self.get_game(d.player)
-                item: str = self.game_item_id_to_name.get(game, {}).get(int(text), text)
-                buffer.append(item)
+                buffer.append(self.lookup_name(self.game_item_id_to_name, d.player, text))
             elif d.type == JSONMessagePartType.PLAYER_ID:
-                slot: NetworkSlot | None = self.slot_info.get(int(text))
+                slot: NetworkSlot | None = self.slot_info.get(parse_id(text))
                 buffer.append(text if slot is None else slot.name)
             elif d.type == JSONMessagePartType.LOCATION_ID:
-                game: str | None = self.get_game(d.player)
-                location: str = self.game_location_id_to_name.get(game, {}).get(int(text), text)
-                buffer.append(location)
+                buffer.append(self.lookup_name(self.game_location_id_to_name, d.player, text))
             else:
                 buffer.append(text)
 
@@ -200,15 +217,20 @@ async def write_lines(file_path: Path, lines: deque[str]):
         await f.write("\n".join(lines))
 
 
-async def main(cfg: Settings):
+async def main(cfg: Settings, stop_event: asyncio.Event):
     lines: deque[str] = deque(maxlen=cfg.max_lines)
     client = MessageLogClient(cfg.server, cfg.slot_name, cfg.password)
 
+    async def write_file():
+        # once a newer session started, the text file belongs to it
+        if stop_event is StopEvent:
+            await write_lines(cfg.file_path, lines)
+
     try:
-        await write_lines(cfg.file_path, lines)  # clear file
+        await write_file()  # clear file
 
         async with client:
-            stop_task = asyncio.create_task(StopEvent.wait())
+            stop_task = asyncio.create_task(stop_event.wait())
             client_task = asyncio.create_task(client.wait_closed())
             closed_task = asyncio.create_task(client.closed_event.wait())
             queue_task = asyncio.create_task(client.message_buffer.get())
@@ -222,8 +244,8 @@ async def main(cfg: Settings):
 
                     # write the message first, so it isn't lost if the client closed at the same time
                     if queue_task in done:
-                        lines.append(queue_task.result())
-                        await write_lines(cfg.file_path, lines)
+                        lines.append(single_line(queue_task.result()))
+                        await write_file()
                         queue_task = asyncio.create_task(client.message_buffer.get())
 
                     # end if stop was called or the client closed
@@ -249,9 +271,9 @@ async def main(cfg: Settings):
         status: str = "[Disconnected]"
         if client.disconnect_reason:
             status = f"[Disconnected: {client.disconnect_reason}]"
-        lines.append(status)
+        lines.append(single_line(status))
         try:
-            await write_lines(cfg.file_path, lines)
+            await write_file()
         except OSError as error:
             client.print(f"Failed to write the text file: {error}")
 
@@ -322,16 +344,20 @@ def start_stop(props, prop):
     stop_session(wait=True)
 
     # create the stop event before starting the session, so stop_session() can't miss it.
+    # each session keeps its own event, so an old session that is still connecting after the
+    # 5 second timeout above still sees its stop request instead of reading the new event.
     # the session runs in the background, the connection state is written to the text file
     StopEvent = asyncio.Event()
     StopRequested = False
-    Session = asyncio.run_coroutine_threadsafe(main(Config), Loop)
+    Session = asyncio.run_coroutine_threadsafe(main(Config, StopEvent), Loop)
     return False
 
 
 def script_description() -> str:
     return ("Writes the latest messages of an Archipelago lobby to a text file "
-            "which can be read in OBS from a text source")
+            "which can be read in OBS from a text source.\n\n"
+            "Server: the room address, e.g. archipelago.gg:38281. "
+            "Use ws://localhost:38281 for a local server without TLS.")
 
 
 def script_properties() -> dict:
