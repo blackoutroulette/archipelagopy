@@ -20,7 +20,7 @@ class Bounce(ClientPacket):
     """
 
     cmd: Literal["Bounce"] = "Bounce"
-    slots: list[int]
+    slots: list[int] | None = None
     games: list[str] | None = None
     tags: list[str] | None = None
     data: dict | None = None
